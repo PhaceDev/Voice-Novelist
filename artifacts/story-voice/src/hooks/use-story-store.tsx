@@ -39,13 +39,13 @@ export interface ReadingSession {
 }
 
 export interface CustomVoice {
-  id: string;          // always starts with "custom-"
+  id: string;
   name: string;
   category: VoiceCategory;
   description: string;
   fileName: string;
   fileType: string;
-  duration: number;    // seconds
+  duration: number;
   createdAt: string;
 }
 
@@ -53,6 +53,9 @@ interface StoryStore {
   characters: Character[];
   addCharacter: (char: Omit<Character, "id">) => void;
   removeCharacter: (id: string) => void;
+
+  narratorVoiceId: string;
+  setNarratorVoice: (id: string) => void;
 
   activeFile: ActiveFile | null;
   setActiveFile: (file: ActiveFile | null) => void;
@@ -92,6 +95,10 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     return saved ? JSON.parse(saved) : [];
   });
 
+  const [narratorVoiceId, setNarratorVoiceIdState] = useState<string>(() => {
+    return localStorage.getItem("story-narrator-voice") ?? "";
+  });
+
   const [sessions, setSessions] = useState<ReadingSession[]>(() => {
     const saved = localStorage.getItem("story-sessions");
     return saved ? JSON.parse(saved) : [];
@@ -114,6 +121,10 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   }, [characters]);
 
   useEffect(() => {
+    localStorage.setItem("story-narrator-voice", narratorVoiceId);
+  }, [narratorVoiceId]);
+
+  useEffect(() => {
     localStorage.setItem("story-sessions", JSON.stringify(sessions));
   }, [sessions]);
 
@@ -128,6 +139,8 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   const removeCharacter = (id: string) => {
     setCharacters((prev) => prev.filter((c) => c.id !== id));
   };
+
+  const setNarratorVoice = (id: string) => setNarratorVoiceIdState(id);
 
   const setActiveFile = (file: ActiveFile | null) => {
     setActiveFileState(file);
@@ -249,16 +262,17 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   const deleteCustomVoice = async (id: string): Promise<void> => {
     await deleteVoiceBlob(id);
     setCustomVoices((prev) => prev.filter((v) => v.id !== id));
-    // Remove from any characters that use it
     setCharacters((prev) =>
       prev.map((c) => (c.voiceProfileId === id ? { ...c, voiceProfileId: "" } : c))
     );
+    if (narratorVoiceId === id) setNarratorVoiceIdState("");
   };
 
   return (
     <StoryContext.Provider
       value={{
         characters, addCharacter, removeCharacter,
+        narratorVoiceId, setNarratorVoice,
         activeFile, setActiveFile, updateBlockCharacter, bulkUpdateBlockCharacters,
         isPlaying, isPaused, currentBlockIndex, currentSentenceIndex,
         play, pause, stop, setSpeed, speed, setCurrentPosition,

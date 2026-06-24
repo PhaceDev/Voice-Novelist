@@ -6,15 +6,70 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Trash2, Mic } from "lucide-react";
+import { Trash2, Mic, BookOpen } from "lucide-react";
 
 const PRESET_COLORS = [
   "#e53e3e", "#dd6b20", "#d69e2e", "#38a169",
   "#3182ce", "#805ad5", "#d53f8c", "#00b5d8",
 ];
 
+function VoiceSelect({
+  value,
+  onValueChange,
+  placeholder = "Select a voice...",
+  testId,
+}: {
+  value: string;
+  onValueChange: (v: string) => void;
+  placeholder?: string;
+  testId?: string;
+}) {
+  const { customVoices } = useStory();
+
+  return (
+    <Select value={value} onValueChange={onValueChange}>
+      <SelectTrigger className="bg-input border-border" data-testid={testId}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent className="max-h-72">
+        {customVoices.length > 0 && (
+          <>
+            <div className="px-2 py-1.5 text-xs font-semibold text-primary flex items-center gap-1.5">
+              <Mic className="w-3 h-3" /> Your Custom Voices
+            </div>
+            {customVoices.map((v) => (
+              <SelectItem key={v.id} value={v.id}>
+                <span className="flex items-center gap-2">
+                  <Mic className="w-3 h-3 text-primary shrink-0" />
+                  {v.name}
+                </span>
+              </SelectItem>
+            ))}
+            <Separator className="my-1" />
+          </>
+        )}
+        {(["villain-male","villain-female","hero-male","hero-female","neutral-male","neutral-female"] as const).map((cat) => {
+          const group = VOICE_PROFILES.filter((v) => v.category === cat);
+          if (!group.length) return null;
+          const label = cat.replace("-", " — ").replace(/\b\w/g, (c) => c.toUpperCase());
+          return (
+            <div key={cat}>
+              <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">{label}</div>
+              {group.map((v) => (
+                <SelectItem key={v.id} value={v.id}>
+                  {v.name} <span className="text-muted-foreground text-xs">({v.archetype})</span>
+                </SelectItem>
+              ))}
+            </div>
+          );
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export default function Characters() {
-  const { characters, addCharacter, removeCharacter, customVoices } = useStory();
+  const { characters, addCharacter, removeCharacter, customVoices, narratorVoiceId, setNarratorVoice } = useStory();
   const [name, setName] = useState("");
   const [voiceId, setVoiceId] = useState("");
   const [color, setColor] = useState(PRESET_COLORS[0]);
@@ -28,6 +83,7 @@ export default function Characters() {
   };
 
   const getVoiceName = (voiceProfileId: string) => {
+    if (!voiceProfileId) return "Default TTS";
     if (voiceProfileId.startsWith("custom-")) {
       return customVoices.find((v) => v.id === voiceProfileId)?.name ?? "Custom Voice";
     }
@@ -35,7 +91,7 @@ export default function Characters() {
   };
 
   const getVoiceTag = (voiceProfileId: string) => {
-    if (voiceProfileId.startsWith("custom-")) return "Custom";
+    if (!voiceProfileId || voiceProfileId.startsWith("custom-")) return "";
     return VOICE_PROFILES.find((v) => v.id === voiceProfileId)?.archetype ?? "";
   };
 
@@ -44,10 +100,83 @@ export default function Characters() {
       <h1 className="text-3xl font-serif font-bold mb-2">Characters</h1>
       <p className="text-muted-foreground mb-8">Create named characters and assign them a voice profile.</p>
 
+      {/* Narrator row */}
+      <div className="mb-8">
+        <h2 className="text-xl font-serif font-semibold mb-3 flex items-center gap-2">
+          <BookOpen className="w-5 h-5 text-muted-foreground" />
+          Narrator Voice
+        </h2>
+        <Card className="border-border bg-card">
+          <CardContent className="pt-5 pb-5">
+            <div className="flex flex-col md:flex-row md:items-center gap-4">
+              <div className="flex-1 space-y-1">
+                <p className="text-sm font-medium text-foreground">Narrator</p>
+                <p className="text-xs text-muted-foreground">
+                  Voices all text not assigned to a specific character. Defaults to system TTS if unset.
+                </p>
+              </div>
+              <div className="md:w-64">
+                <Select value={narratorVoiceId || "__default__"} onValueChange={(v) => setNarratorVoice(v === "__default__" ? "" : v)}>
+                  <SelectTrigger className="bg-input border-border" data-testid="select-narrator-voice">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    <SelectItem value="__default__">
+                      <span className="text-muted-foreground">Default (system TTS)</span>
+                    </SelectItem>
+                    <Separator className="my-1" />
+                    {customVoices.length > 0 && (
+                      <>
+                        <div className="px-2 py-1.5 text-xs font-semibold text-primary flex items-center gap-1.5">
+                          <Mic className="w-3 h-3" /> Your Custom Voices
+                        </div>
+                        {customVoices.map((v) => (
+                          <SelectItem key={v.id} value={v.id}>
+                            <span className="flex items-center gap-2">
+                              <Mic className="w-3 h-3 text-primary shrink-0" />
+                              {v.name}
+                            </span>
+                          </SelectItem>
+                        ))}
+                        <Separator className="my-1" />
+                      </>
+                    )}
+                    {(["neutral-male","neutral-female","hero-male","hero-female","villain-male","villain-female"] as const).map((cat) => {
+                      const group = VOICE_PROFILES.filter((v) => v.category === cat);
+                      if (!group.length) return null;
+                      const label = cat.replace("-", " — ").replace(/\b\w/g, (c) => c.toUpperCase());
+                      return (
+                        <div key={cat}>
+                          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">{label}</div>
+                          {group.map((v) => (
+                            <SelectItem key={v.id} value={v.id}>
+                              {v.name}
+                            </SelectItem>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {narratorVoiceId && (
+              <div className="mt-3 pt-3 border-t border-border flex items-center gap-2 text-xs text-muted-foreground">
+                {narratorVoiceId.startsWith("custom-") && <Mic className="w-3 h-3 text-primary" />}
+                <span>
+                  Narrator using: <span className="text-foreground font-medium">{getVoiceName(narratorVoiceId)}</span>
+                  {getVoiceTag(narratorVoiceId) && <span className="text-muted-foreground/60"> · {getVoiceTag(narratorVoiceId)}</span>}
+                </span>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Add character form */}
       <Card className="mb-10 border-border bg-card">
         <CardContent className="pt-6 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Name */}
             <div className="space-y-2">
               <label className="text-sm font-medium">Character Name</label>
               <Input
@@ -59,54 +188,12 @@ export default function Characters() {
                 data-testid="input-character-name"
               />
             </div>
-
-            {/* Voice */}
             <div className="space-y-2">
               <label className="text-sm font-medium">Voice Profile</label>
-              <Select value={voiceId} onValueChange={setVoiceId}>
-                <SelectTrigger className="bg-input border-border" data-testid="select-voice">
-                  <SelectValue placeholder="Select a voice..." />
-                </SelectTrigger>
-                <SelectContent className="max-h-72">
-                  {/* Custom voices first */}
-                  {customVoices.length > 0 && (
-                    <>
-                      <div className="px-2 py-1.5 text-xs font-semibold text-primary flex items-center gap-1.5">
-                        <Mic className="w-3 h-3" /> Your Custom Voices
-                      </div>
-                      {customVoices.map((v) => (
-                        <SelectItem key={v.id} value={v.id}>
-                          <span className="flex items-center gap-2">
-                            <Mic className="w-3 h-3 text-primary shrink-0" />
-                            {v.name}
-                          </span>
-                        </SelectItem>
-                      ))}
-                      <Separator className="my-1" />
-                    </>
-                  )}
-                  {/* Built-in voices grouped by category */}
-                  {(["villain-male","villain-female","hero-male","hero-female","neutral-male","neutral-female"] as const).map((cat) => {
-                    const group = VOICE_PROFILES.filter((v) => v.category === cat);
-                    if (!group.length) return null;
-                    const label = cat.replace("-", " — ").replace(/\b\w/g, (c) => c.toUpperCase());
-                    return (
-                      <div key={cat}>
-                        <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">{label}</div>
-                        {group.map((v) => (
-                          <SelectItem key={v.id} value={v.id}>
-                            {v.name} <span className="text-muted-foreground text-xs">({v.archetype})</span>
-                          </SelectItem>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
+              <VoiceSelect value={voiceId} onValueChange={setVoiceId} testId="select-voice" />
             </div>
           </div>
 
-          {/* Color */}
           <div className="space-y-2">
             <label className="text-sm font-medium">Color</label>
             <div className="flex gap-2 flex-wrap">
@@ -117,23 +204,18 @@ export default function Characters() {
                   onClick={() => setColor(c)}
                   className={`w-7 h-7 rounded-full transition-transform ${color === c ? "scale-125 ring-2 ring-white/40 ring-offset-1 ring-offset-card" : "hover:scale-110"}`}
                   style={{ backgroundColor: c }}
-                  data-testid={`color-${c}`}
                 />
               ))}
             </div>
           </div>
 
-          <Button
-            onClick={handleAdd}
-            disabled={!name || !voiceId}
-            className="w-full md:w-auto"
-            data-testid="btn-add-character"
-          >
+          <Button onClick={handleAdd} disabled={!name || !voiceId} className="w-full md:w-auto" data-testid="btn-add-character">
             Add Character
           </Button>
         </CardContent>
       </Card>
 
+      {/* Cast list */}
       <div className="space-y-4">
         <h2 className="text-xl font-serif font-semibold">Your Cast</h2>
         {characters.length === 0 ? (
@@ -158,12 +240,7 @@ export default function Characters() {
                         </p>
                       </div>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeCharacter(c.id)}
-                      data-testid={`btn-remove-${c.id}`}
-                    >
+                    <Button variant="ghost" size="icon" onClick={() => removeCharacter(c.id)} data-testid={`btn-remove-${c.id}`}>
                       <Trash2 className="w-4 h-4 text-destructive" />
                     </Button>
                   </CardContent>
