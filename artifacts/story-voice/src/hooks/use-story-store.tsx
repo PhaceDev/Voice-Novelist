@@ -26,10 +26,11 @@ interface StoryStore {
   characters: Character[];
   addCharacter: (char: Omit<Character, "id">) => void;
   removeCharacter: (id: string) => void;
-  
+
   activeFile: ActiveFile | null;
   setActiveFile: (file: ActiveFile | null) => void;
   updateBlockCharacter: (blockId: string, characterId: string) => void;
+  bulkUpdateBlockCharacters: (updates: { blockId: string; characterId: string }[]) => void;
   
   isPlaying: boolean;
   isPaused: boolean;
@@ -76,9 +77,20 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     if (!activeFile) return;
     setActiveFile({
       ...activeFile,
-      blocks: activeFile.blocks.map(b => 
+      blocks: activeFile.blocks.map(b =>
         b.id === blockId ? { ...b, characterId } : b
-      )
+      ),
+    });
+  };
+
+  const bulkUpdateBlockCharacters = (updates: { blockId: string; characterId: string }[]) => {
+    if (!activeFile) return;
+    const updateMap = new Map(updates.map(u => [u.blockId, u.characterId]));
+    setActiveFile({
+      ...activeFile,
+      blocks: activeFile.blocks.map(b =>
+        updateMap.has(b.id) ? { ...b, characterId: updateMap.get(b.id) } : b
+      ),
     });
   };
 
@@ -109,7 +121,7 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   return (
     <StoryContext.Provider value={{
       characters, addCharacter, removeCharacter,
-      activeFile, setActiveFile, updateBlockCharacter,
+      activeFile, setActiveFile, updateBlockCharacter, bulkUpdateBlockCharacters,
       isPlaying, isPaused, currentBlockIndex, currentSentenceIndex,
       play, pause, stop, setSpeed, speed, setCurrentPosition
     }}>

@@ -1,11 +1,12 @@
 import { useStory } from "@/hooks/use-story-store";
 import { Button } from "@/components/ui/button";
-import { Upload, Play, Square, Pause, FastForward, Rewind, Image as ImageIcon } from "lucide-react";
+import { Upload, Play, Square, Pause, Sparkles } from "lucide-react";
 import { useRef, useEffect, useState } from "react";
 import { parseFile } from "@/lib/file-parser";
 import { VOICE_PROFILES } from "@/data/voiceProfiles";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import AutoDetectPanel from "@/components/auto-detect-panel";
 
 export default function Home() {
   const { 
@@ -18,6 +19,7 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
   const isReadingRef = useRef(false);
+  const [detectPanelOpen, setDetectPanelOpen] = useState(false);
 
   useEffect(() => {
     isReadingRef.current = isPlaying;
@@ -159,8 +161,18 @@ export default function Home() {
         </div>
         
         {activeFile.type === 'text' && (
-          <div className="flex items-center gap-6">
-            <div className="flex items-center gap-3 w-48">
+          <div className="flex items-center gap-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDetectPanelOpen(true)}
+              className="gap-2 border-primary/30 text-primary hover:bg-primary/10 hover:text-primary"
+              data-testid="btn-auto-detect"
+            >
+              <Sparkles className="w-4 h-4" />
+              Auto-detect
+            </Button>
+            <div className="flex items-center gap-3 w-44">
               <span className="text-xs text-muted-foreground">Speed {speed.toFixed(1)}x</span>
               <Slider 
                 value={[speed]} 
@@ -272,6 +284,11 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      <AutoDetectPanel
+        open={detectPanelOpen}
+        onClose={() => setDetectPanelOpen(false)}
+      />
     </div>
   );
 }
