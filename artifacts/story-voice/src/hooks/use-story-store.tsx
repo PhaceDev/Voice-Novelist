@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { VoiceCategory } from "@/data/voiceProfiles";
+import { storeVoiceBlob, deleteVoiceBlob } from "@/lib/voice-storage";
 
 export interface Character {
   id: string;
@@ -30,11 +32,21 @@ export interface ReadingSession {
   totalBlocks: number;
   lastBlockIndex: number;
   progressPercent: number;
-  // blockIndex (position) → characterId, stable across re-parses
   blockAssignmentsByIndex: Record<number, string>;
   characterSnapshot: Character[];
   startedAt: string;
   lastReadAt: string;
+}
+
+export interface CustomVoice {
+  id: string;          // always starts with "custom-"
+  name: string;
+  category: VoiceCategory;
+  description: string;
+  fileName: string;
+  fileType: string;
+  duration: number;    // seconds
+  createdAt: string;
 }
 
 interface StoryStore {
@@ -60,16 +72,19 @@ interface StoryStore {
 
   setCurrentPosition: (blockIdx: number, sentenceIdx: number) => void;
 
-  // History
   sessions: ReadingSession[];
   saveProgress: () => void;
   resumeSession: (session: ReadingSession) => ActiveFile | null;
   deleteSession: (id: string) => void;
+
+  customVoices: CustomVoice[];
+  addCustomVoice: (voice: Omit<CustomVoice, "id" | "createdAt"> & { blob: Blob }) => Promise<void>;
+  deleteCustomVoice: (id: string) => Promise<void>;
 }
 
 const StoryContext = createContext<StoryStore | null>(null);
 
-const MAX_STORED_TEXT_BYTES = 400_000; // ~400KB safety limit
+const MAX_STORED_TEXT_BYTES = 400_000;
 
 export function StoryProvider({ children }: { children: ReactNode }) {
   const [characters, setCharacters] = useState<Character[]>(() => {
@@ -79,6 +94,11 @@ export function StoryProvider({ children }: { children: ReactNode }) {
 
   const [sessions, setSessions] = useState<ReadingSession[]>(() => {
     const saved = localStorage.getItem("story-sessions");
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [customVoices, setCustomVoices] = useState<CustomVoice[]>(() => {
+    const saved = localStorage.getItem("story-custom-voices");
     return saved ? JSON.parse(saved) : [];
   });
 
@@ -96,6 +116,10 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     localStorage.setItem("story-sessions", JSON.stringify(sessions));
   }, [sessions]);
+
+  useEffect(() => {
+    localStorage.setItem("story-custom-voices", JSON.stringify(customVoices));
+  }, [customVoices]);
 
   const addCharacter = (char: Omit<Character, "id">) => {
     setCharacters((prev) => [...prev, { ...char, id: crypto.randomUUID() }]);
@@ -135,53 +159,31 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const play = () => {
-    setIsPlaying(true);
-    setIsPaused(false);
-  };
-
-  const pause = () => {
-    setIsPaused(true);
-    setIsPlaying(false);
-    window.speechSynthesis.pause();
-  };
-
+  const play = () => { setIsPlaying(true); setIsPaused(false); };
+  const pause = () => { setIsPaused(true); setIsPlaying(false); window.speechSynthesis.pause(); };
   const stop = () => {
-    setIsPlaying(false);
-    setIsPaused(false);
-    setCurrentBlockIndex(0);
-    setCurrentSentenceIndex(0);
+    setIsPlaying(false); setIsPaused(false);
+    setCurrentBlockIndex(0); setCurrentSentenceIndex(0);
     window.speechSynthesis.cancel();
   };
-
   const setCurrentPosition = (blockIdx: number, sentenceIdx: number) => {
     setCurrentBlockIndex(blockIdx);
     setCurrentSentenceIndex(sentenceIdx);
   };
 
-  // Save current reading state as a session entry (create or update by filename)
   const saveProgress = () => {
     if (!activeFile || activeFile.type === "comic") return;
-
     const blockAssignmentsByIndex: Record<number, string> = {};
     activeFile.blocks.forEach((block, idx) => {
-      if (block.characterId) {
-        blockAssignmentsByIndex[idx] = block.characterId;
-      }
+      if (block.characterId) blockAssignmentsByIndex[idx] = block.characterId;
     });
-
     const total = activeFile.blocks.length;
     const progress = total > 0 ? Math.round((currentBlockIndex / total) * 100) : 0;
-
-    const textToStore =
-      new Blob([activeFile.text]).size <= MAX_STORED_TEXT_BYTES
-        ? activeFile.text
-        : null;
+    const textToStore = new Blob([activeFile.text]).size <= MAX_STORED_TEXT_BYTES ? activeFile.text : null;
 
     setSessions((prev) => {
       const existingIdx = prev.findIndex((s) => s.fileName === activeFile.name);
       const now = new Date().toISOString();
-
       const entry: ReadingSession = {
         id: existingIdx >= 0 ? prev[existingIdx].id : crypto.randomUUID(),
         fileName: activeFile.name,
@@ -195,7 +197,6 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         startedAt: existingIdx >= 0 ? prev[existingIdx].startedAt : now,
         lastReadAt: now,
       };
-
       if (existingIdx >= 0) {
         const updated = [...prev];
         updated[existingIdx] = entry;
@@ -205,50 +206,29 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  // Reconstruct an ActiveFile from a session and apply block assignments.
-  // Returns the reconstructed ActiveFile (caller sets it via setActiveFile),
-  // or null if storedText is not available (caller must prompt re-upload).
   const resumeSession = (session: ReadingSession): ActiveFile | null => {
     if (!session.storedText) return null;
-
-    // Re-parse text into blocks (same logic as file-parser)
-    const rawBlocks = session.storedText
-      .split(/\n\s*\n/)
-      .filter((b) => b.trim().length > 0);
-
+    const rawBlocks = session.storedText.split(/\n\s*\n/).filter((b) => b.trim().length > 0);
     const blocks: TextBlock[] = rawBlocks.map((blockText, idx) => {
       const sentences = blockText.match(/[^.!?]+[.!?]+/g) ?? [blockText];
-      const characterId = session.blockAssignmentsByIndex[idx];
       return {
         id: crypto.randomUUID(),
         text: blockText.trim(),
         sentences: sentences.map((s) => s.trim()).filter((s) => s.length > 0),
-        characterId,
+        characterId: session.blockAssignmentsByIndex[idx],
       };
     });
-
-    const file: ActiveFile = {
-      name: session.fileName,
-      type: "text",
-      text: session.storedText,
-      blocks,
-    };
-
-    // Restore characters that were in the session but might have been deleted
+    const file: ActiveFile = { name: session.fileName, type: "text", text: session.storedText, blocks };
     session.characterSnapshot.forEach((snapChar) => {
       if (!characters.find((c) => c.id === snapChar.id)) {
         setCharacters((prev) => [...prev, snapChar]);
       }
     });
-
     setActiveFile(file);
-
-    // Restore position after state settles
     setTimeout(() => {
       setCurrentBlockIndex(session.lastBlockIndex);
       setCurrentSentenceIndex(0);
     }, 50);
-
     return file;
   };
 
@@ -256,30 +236,34 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     setSessions((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const addCustomVoice = async (
+    voice: Omit<CustomVoice, "id" | "createdAt"> & { blob: Blob }
+  ): Promise<void> => {
+    const { blob, ...meta } = voice;
+    const id = `custom-${crypto.randomUUID()}`;
+    await storeVoiceBlob(id, blob);
+    const entry: CustomVoice = { ...meta, id, createdAt: new Date().toISOString() };
+    setCustomVoices((prev) => [entry, ...prev]);
+  };
+
+  const deleteCustomVoice = async (id: string): Promise<void> => {
+    await deleteVoiceBlob(id);
+    setCustomVoices((prev) => prev.filter((v) => v.id !== id));
+    // Remove from any characters that use it
+    setCharacters((prev) =>
+      prev.map((c) => (c.voiceProfileId === id ? { ...c, voiceProfileId: "" } : c))
+    );
+  };
+
   return (
     <StoryContext.Provider
       value={{
-        characters,
-        addCharacter,
-        removeCharacter,
-        activeFile,
-        setActiveFile,
-        updateBlockCharacter,
-        bulkUpdateBlockCharacters,
-        isPlaying,
-        isPaused,
-        currentBlockIndex,
-        currentSentenceIndex,
-        play,
-        pause,
-        stop,
-        setSpeed,
-        speed,
-        setCurrentPosition,
-        sessions,
-        saveProgress,
-        resumeSession,
-        deleteSession,
+        characters, addCharacter, removeCharacter,
+        activeFile, setActiveFile, updateBlockCharacter, bulkUpdateBlockCharacters,
+        isPlaying, isPaused, currentBlockIndex, currentSentenceIndex,
+        play, pause, stop, setSpeed, speed, setCurrentPosition,
+        sessions, saveProgress, resumeSession, deleteSession,
+        customVoices, addCustomVoice, deleteCustomVoice,
       }}
     >
       {children}
