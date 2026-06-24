@@ -11,14 +11,15 @@ import AutoDetectPanel from "@/components/auto-detect-panel";
 export default function Home() {
   const { 
     activeFile, setActiveFile, updateBlockCharacter, characters,
-    isPlaying, isPaused, play, pause, stop, 
+    isPlaying, isPaused, play, pause, stop,
     currentBlockIndex, currentSentenceIndex, setCurrentPosition,
-    speed, setSpeed
+    speed, setSpeed, saveProgress
   } = useStory();
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
   const isReadingRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [detectPanelOpen, setDetectPanelOpen] = useState(false);
 
   useEffect(() => {
@@ -33,9 +34,24 @@ export default function Home() {
     }
   }, [isPlaying, isPaused]);
 
-  // Clean up speech synthesis on unmount
+  // Debounced auto-save whenever reading position advances
   useEffect(() => {
-    return () => window.speechSynthesis.cancel();
+    if (!activeFile || activeFile.type === "comic") return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveProgress();
+    }, 2000);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [currentBlockIndex, activeFile]);
+
+  // Save on unmount and cancel speech
+  useEffect(() => {
+    return () => {
+      window.speechSynthesis.cancel();
+      saveProgress();
+    };
   }, []);
 
   const readNext = async () => {

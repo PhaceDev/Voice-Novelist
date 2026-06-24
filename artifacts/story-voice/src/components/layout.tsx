@@ -1,6 +1,6 @@
 import { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { BookOpen, Users, Mic2 } from "lucide-react";
+import { BookOpen, Users, Mic2, History } from "lucide-react";
 
 export function Layout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
@@ -9,6 +9,7 @@ export function Layout({ children }: { children: ReactNode }) {
     { href: "/", label: "Reader", icon: BookOpen },
     { href: "/voices", label: "Voices", icon: Mic2 },
     { href: "/characters", label: "Characters", icon: Users },
+    { href: "/history", label: "History", icon: History },
   ];
 
   return (
@@ -24,10 +25,10 @@ export function Layout({ children }: { children: ReactNode }) {
             const Icon = item.icon;
             return (
               <Link key={item.href} href={item.href}>
-                <div 
+                <div
                   className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors cursor-pointer ${
-                    isActive 
-                      ? "bg-primary text-primary-foreground font-medium" 
+                    isActive
+                      ? "bg-primary text-primary-foreground font-medium"
                       : "text-muted-foreground hover:bg-muted hover:text-foreground"
                   }`}
                   data-testid={`nav-${item.label.toLowerCase()}`}

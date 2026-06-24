@@ -8,6 +8,7 @@ import { StoryProvider } from "@/hooks/use-story-store";
 import Home from "@/pages/home";
 import Voices from "@/pages/voices";
 import Characters from "@/pages/characters";
+import HistoryPage from "@/pages/history";
 
 const queryClient = new QueryClient();
 
@@ -18,6 +19,7 @@ function Router() {
         <Route path="/" component={Home} />
         <Route path="/voices" component={Voices} />
         <Route path="/characters" component={Characters} />
+        <Route path="/history" component={HistoryPage} />
         <Route component={NotFound} />
       </Switch>
     </Layout>
