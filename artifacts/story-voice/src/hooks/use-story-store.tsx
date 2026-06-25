@@ -7,6 +7,7 @@ export interface Character {
   name: string;
   voiceProfileId: string;
   color: string;
+  avatarDataUrl?: string;
 }
 
 export interface TextBlock {
@@ -53,6 +54,7 @@ interface StoryStore {
   characters: Character[];
   addCharacter: (char: Omit<Character, "id">) => void;
   removeCharacter: (id: string) => void;
+  updateCharacterAvatar: (id: string, avatarDataUrl: string) => void;
 
   narratorVoiceId: string;
   setNarratorVoice: (id: string) => void;
@@ -91,22 +93,19 @@ const MAX_STORED_TEXT_BYTES = 400_000;
 
 export function StoryProvider({ children }: { children: ReactNode }) {
   const [characters, setCharacters] = useState<Character[]>(() => {
-    const saved = localStorage.getItem("story-characters");
-    return saved ? JSON.parse(saved) : [];
+    try { return JSON.parse(localStorage.getItem("story-characters") ?? "[]"); } catch { return []; }
   });
 
-  const [narratorVoiceId, setNarratorVoiceIdState] = useState<string>(() => {
-    return localStorage.getItem("story-narrator-voice") ?? "";
-  });
+  const [narratorVoiceId, setNarratorVoiceIdState] = useState<string>(() =>
+    localStorage.getItem("story-narrator-voice") ?? ""
+  );
 
   const [sessions, setSessions] = useState<ReadingSession[]>(() => {
-    const saved = localStorage.getItem("story-sessions");
-    return saved ? JSON.parse(saved) : [];
+    try { return JSON.parse(localStorage.getItem("story-sessions") ?? "[]"); } catch { return []; }
   });
 
   const [customVoices, setCustomVoices] = useState<CustomVoice[]>(() => {
-    const saved = localStorage.getItem("story-custom-voices");
-    return saved ? JSON.parse(saved) : [];
+    try { return JSON.parse(localStorage.getItem("story-custom-voices") ?? "[]"); } catch { return []; }
   });
 
   const [activeFile, setActiveFileState] = useState<ActiveFile | null>(null);
@@ -116,29 +115,19 @@ export function StoryProvider({ children }: { children: ReactNode }) {
   const [currentSentenceIndex, setCurrentSentenceIndex] = useState(0);
   const [speed, setSpeed] = useState(1);
 
-  useEffect(() => {
-    localStorage.setItem("story-characters", JSON.stringify(characters));
-  }, [characters]);
+  useEffect(() => { localStorage.setItem("story-characters", JSON.stringify(characters)); }, [characters]);
+  useEffect(() => { localStorage.setItem("story-narrator-voice", narratorVoiceId); }, [narratorVoiceId]);
+  useEffect(() => { localStorage.setItem("story-sessions", JSON.stringify(sessions)); }, [sessions]);
+  useEffect(() => { localStorage.setItem("story-custom-voices", JSON.stringify(customVoices)); }, [customVoices]);
 
-  useEffect(() => {
-    localStorage.setItem("story-narrator-voice", narratorVoiceId);
-  }, [narratorVoiceId]);
-
-  useEffect(() => {
-    localStorage.setItem("story-sessions", JSON.stringify(sessions));
-  }, [sessions]);
-
-  useEffect(() => {
-    localStorage.setItem("story-custom-voices", JSON.stringify(customVoices));
-  }, [customVoices]);
-
-  const addCharacter = (char: Omit<Character, "id">) => {
+  const addCharacter = (char: Omit<Character, "id">) =>
     setCharacters((prev) => [...prev, { ...char, id: crypto.randomUUID() }]);
-  };
 
-  const removeCharacter = (id: string) => {
+  const removeCharacter = (id: string) =>
     setCharacters((prev) => prev.filter((c) => c.id !== id));
-  };
+
+  const updateCharacterAvatar = (id: string, avatarDataUrl: string) =>
+    setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, avatarDataUrl } : c)));
 
   const setNarratorVoice = (id: string) => setNarratorVoiceIdState(id);
 
@@ -155,20 +144,16 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     if (!activeFile) return;
     setActiveFileState({
       ...activeFile,
-      blocks: activeFile.blocks.map((b) =>
-        b.id === blockId ? { ...b, characterId } : b
-      ),
+      blocks: activeFile.blocks.map((b) => (b.id === blockId ? { ...b, characterId } : b)),
     });
   };
 
   const bulkUpdateBlockCharacters = (updates: { blockId: string; characterId: string }[]) => {
     if (!activeFile) return;
-    const updateMap = new Map(updates.map((u) => [u.blockId, u.characterId]));
+    const map = new Map(updates.map((u) => [u.blockId, u.characterId]));
     setActiveFileState({
       ...activeFile,
-      blocks: activeFile.blocks.map((b) =>
-        updateMap.has(b.id) ? { ...b, characterId: updateMap.get(b.id) } : b
-      ),
+      blocks: activeFile.blocks.map((b) => (map.has(b.id) ? { ...b, characterId: map.get(b.id) } : b)),
     });
   };
 
@@ -186,35 +171,27 @@ export function StoryProvider({ children }: { children: ReactNode }) {
 
   const saveProgress = () => {
     if (!activeFile || activeFile.type === "comic") return;
-    const blockAssignmentsByIndex: Record<number, string> = {};
-    activeFile.blocks.forEach((block, idx) => {
-      if (block.characterId) blockAssignmentsByIndex[idx] = block.characterId;
-    });
+    const byIndex: Record<number, string> = {};
+    activeFile.blocks.forEach((b, i) => { if (b.characterId) byIndex[i] = b.characterId; });
     const total = activeFile.blocks.length;
-    const progress = total > 0 ? Math.round((currentBlockIndex / total) * 100) : 0;
     const textToStore = new Blob([activeFile.text]).size <= MAX_STORED_TEXT_BYTES ? activeFile.text : null;
-
     setSessions((prev) => {
-      const existingIdx = prev.findIndex((s) => s.fileName === activeFile.name);
+      const idx = prev.findIndex((s) => s.fileName === activeFile.name);
       const now = new Date().toISOString();
       const entry: ReadingSession = {
-        id: existingIdx >= 0 ? prev[existingIdx].id : crypto.randomUUID(),
+        id: idx >= 0 ? prev[idx].id : crypto.randomUUID(),
         fileName: activeFile.name,
         fileType: activeFile.type,
         storedText: textToStore,
         totalBlocks: total,
         lastBlockIndex: currentBlockIndex,
-        progressPercent: progress,
-        blockAssignmentsByIndex,
+        progressPercent: total > 0 ? Math.round((currentBlockIndex / total) * 100) : 0,
+        blockAssignmentsByIndex: byIndex,
         characterSnapshot: [...characters],
-        startedAt: existingIdx >= 0 ? prev[existingIdx].startedAt : now,
+        startedAt: idx >= 0 ? prev[idx].startedAt : now,
         lastReadAt: now,
       };
-      if (existingIdx >= 0) {
-        const updated = [...prev];
-        updated[existingIdx] = entry;
-        return updated;
-      }
+      if (idx >= 0) { const u = [...prev]; u[idx] = entry; return u; }
       return [entry, ...prev];
     });
   };
@@ -232,54 +209,40 @@ export function StoryProvider({ children }: { children: ReactNode }) {
       };
     });
     const file: ActiveFile = { name: session.fileName, type: "text", text: session.storedText, blocks };
-    session.characterSnapshot.forEach((snapChar) => {
-      if (!characters.find((c) => c.id === snapChar.id)) {
-        setCharacters((prev) => [...prev, snapChar]);
-      }
+    session.characterSnapshot.forEach((snap) => {
+      if (!characters.find((c) => c.id === snap.id)) setCharacters((prev) => [...prev, snap]);
     });
     setActiveFile(file);
-    setTimeout(() => {
-      setCurrentBlockIndex(session.lastBlockIndex);
-      setCurrentSentenceIndex(0);
-    }, 50);
+    setTimeout(() => { setCurrentBlockIndex(session.lastBlockIndex); setCurrentSentenceIndex(0); }, 50);
     return file;
   };
 
-  const deleteSession = (id: string) => {
-    setSessions((prev) => prev.filter((s) => s.id !== id));
-  };
+  const deleteSession = (id: string) => setSessions((prev) => prev.filter((s) => s.id !== id));
 
-  const addCustomVoice = async (
-    voice: Omit<CustomVoice, "id" | "createdAt"> & { blob: Blob }
-  ): Promise<void> => {
+  const addCustomVoice = async (voice: Omit<CustomVoice, "id" | "createdAt"> & { blob: Blob }) => {
     const { blob, ...meta } = voice;
     const id = `custom-${crypto.randomUUID()}`;
     await storeVoiceBlob(id, blob);
-    const entry: CustomVoice = { ...meta, id, createdAt: new Date().toISOString() };
-    setCustomVoices((prev) => [entry, ...prev]);
+    setCustomVoices((prev) => [{ ...meta, id, createdAt: new Date().toISOString() }, ...prev]);
   };
 
-  const deleteCustomVoice = async (id: string): Promise<void> => {
+  const deleteCustomVoice = async (id: string) => {
     await deleteVoiceBlob(id);
     setCustomVoices((prev) => prev.filter((v) => v.id !== id));
-    setCharacters((prev) =>
-      prev.map((c) => (c.voiceProfileId === id ? { ...c, voiceProfileId: "" } : c))
-    );
+    setCharacters((prev) => prev.map((c) => (c.voiceProfileId === id ? { ...c, voiceProfileId: "" } : c)));
     if (narratorVoiceId === id) setNarratorVoiceIdState("");
   };
 
   return (
-    <StoryContext.Provider
-      value={{
-        characters, addCharacter, removeCharacter,
-        narratorVoiceId, setNarratorVoice,
-        activeFile, setActiveFile, updateBlockCharacter, bulkUpdateBlockCharacters,
-        isPlaying, isPaused, currentBlockIndex, currentSentenceIndex,
-        play, pause, stop, setSpeed, speed, setCurrentPosition,
-        sessions, saveProgress, resumeSession, deleteSession,
-        customVoices, addCustomVoice, deleteCustomVoice,
-      }}
-    >
+    <StoryContext.Provider value={{
+      characters, addCharacter, removeCharacter, updateCharacterAvatar,
+      narratorVoiceId, setNarratorVoice,
+      activeFile, setActiveFile, updateBlockCharacter, bulkUpdateBlockCharacters,
+      isPlaying, isPaused, currentBlockIndex, currentSentenceIndex,
+      play, pause, stop, setSpeed, speed, setCurrentPosition,
+      sessions, saveProgress, resumeSession, deleteSession,
+      customVoices, addCustomVoice, deleteCustomVoice,
+    }}>
       {children}
     </StoryContext.Provider>
   );
