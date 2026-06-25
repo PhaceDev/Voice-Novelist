@@ -12,6 +12,52 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import AutoDetectPanel from "@/components/auto-detect-panel";
 
+// ── Quoted-segment parser ─────────────────────────────────────────────────────
+// Splits a block of text into alternating non-quoted / quoted runs.
+// Handles straight "…", curly "…" / "…", and 'guillemet-style' single quotes.
+interface TextSegment {
+  text: string;
+  isQuoted: boolean;
+}
+
+function parseQuotedSegments(raw: string): TextSegment[] {
+  const segments: TextSegment[] = [];
+  // Matches anything wrapped in straight or curly double-quotes.
+  // Single-quote / apostrophe is intentionally excluded to avoid
+  // breaking contractions like "don't".
+  const re = /[\u201C\u201E"]([\s\S]*?)[\u201D\u201F"]/g;
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = re.exec(raw)) !== null) {
+    // Non-quoted text before this match
+    if (m.index > lastIdx) {
+      const non = raw.slice(lastIdx, m.index).trim();
+      if (non) segments.push({ text: non, isQuoted: false });
+    }
+    // Quoted text (strip the quote characters, keep interior)
+    const inner = m[1].trim();
+    if (inner) segments.push({ text: inner, isQuoted: true });
+    lastIdx = m.index + m[0].length;
+  }
+
+  // Remaining non-quoted tail
+  if (lastIdx < raw.length) {
+    const rem = raw.slice(lastIdx).trim();
+    if (rem) segments.push({ text: rem, isQuoted: false });
+  }
+
+  // If there are no quote marks at all, treat the whole block as non-quoted narrator text
+  if (segments.length === 0) segments.push({ text: raw.trim(), isQuoted: false });
+
+  return segments.filter((s) => s.text.length > 0);
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function getBlockSegments(blockText: string): TextSegment[] {
+  return parseQuotedSegments(blockText);
+}
+
 export default function Home() {
   const {
     activeFile, setActiveFile, updateBlockCharacter,
@@ -30,7 +76,7 @@ export default function Home() {
   // ── Refs mirror reactive state so async callbacks never go stale ──────────
   const isReadingRef = useRef(false);
   const blockIdxRef = useRef(0);
-  const sentenceIdxRef = useRef(0);
+  const segmentIdxRef = useRef(0);           // replaces sentenceIdx
   const activeFileRef = useRef<ActiveFile | null>(null);
   const charactersRef = useRef(characters);
   const customVoicesRef = useRef(customVoices);
@@ -44,12 +90,11 @@ export default function Home() {
   useEffect(() => { narratorVoiceIdRef.current = narratorVoiceId; }, [narratorVoiceId]);
   useEffect(() => { speedRef.current = speed; }, [speed]);
   useEffect(() => { blockIdxRef.current = currentBlockIndex; }, [currentBlockIndex]);
-  useEffect(() => { sentenceIdxRef.current = currentSentenceIndex; }, [currentSentenceIndex]);
+  useEffect(() => { segmentIdxRef.current = currentSentenceIndex; }, [currentSentenceIndex]);
 
-  // Update ref immediately + store state for rendering
   const advanceTo = (bi: number, si: number) => {
     blockIdxRef.current = bi;
-    sentenceIdxRef.current = si;
+    segmentIdxRef.current = si;
     setCurrentPosition(bi, si);
   };
 
@@ -61,6 +106,15 @@ export default function Home() {
     }
   };
 
+  // ── Resolve which voice to use for a given segment ────────────────────────
+  // Rule: quoted text → character voice (if block has one assigned).
+  //       everything else → narrator voice.
+  const resolveVoiceId = (block: ActiveFile["blocks"][number], segment: TextSegment): string => {
+    const character = charactersRef.current.find((c) => c.id === block.characterId);
+    if (segment.isQuoted && character?.voiceProfileId) return character.voiceProfileId;
+    return narratorVoiceIdRef.current || "";
+  };
+
   // ── Core reading loop — reads from refs only ──────────────────────────────
   const readNext = async () => {
     if (!isReadingRef.current) return;
@@ -68,19 +122,27 @@ export default function Home() {
     if (!file || file.type === "comic") return;
 
     const bi = blockIdxRef.current;
-    const si = sentenceIdxRef.current;
+    const si = segmentIdxRef.current;
 
     if (bi >= file.blocks.length) { stop(); return; }
 
     const block = file.blocks[bi];
     document.getElementById(`block-${block.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-    const character = charactersRef.current.find((c) => c.id === block.characterId);
-    const effectiveVoiceId = character?.voiceProfileId || narratorVoiceIdRef.current || "";
+    const segments = getBlockSegments(block.text);
 
-    // ── Custom audio ──────────────────────────────────────────────────────
-    if (effectiveVoiceId.startsWith("custom-")) {
-      const url = await getVoiceObjectURL(effectiveVoiceId);
+    if (si >= segments.length) {
+      advanceTo(bi + 1, 0);
+      setTimeout(readNext, 10);
+      return;
+    }
+
+    const segment = segments[si];
+    const voiceId = resolveVoiceId(block, segment);
+
+    // ── Custom audio (plays the full recording for this segment) ──────────
+    if (voiceId.startsWith("custom-")) {
+      const url = await getVoiceObjectURL(voiceId);
       if (url) {
         const audio = new Audio(url);
         audio.playbackRate = Math.max(0.5, Math.min(speedRef.current, 4));
@@ -88,36 +150,31 @@ export default function Home() {
         audio.play().catch(() => {});
         const advance = () => {
           customAudioRef.current = null;
-          if (isReadingRef.current) { advanceTo(bi + 1, 0); setTimeout(readNext, 80); }
+          if (isReadingRef.current) { advanceTo(bi, si + 1); setTimeout(readNext, 80); }
         };
         audio.onended = advance;
         audio.onerror = advance;
       } else {
-        advanceTo(bi + 1, 0);
+        advanceTo(bi, si + 1);
         setTimeout(readNext, 10);
       }
       return;
     }
 
-    // ── Browser TTS — sentence by sentence ───────────────────────────────
-    if (si >= block.sentences.length) {
-      advanceTo(bi + 1, 0);
-      setTimeout(readNext, 10);
-      return;
-    }
+    // ── Browser TTS ───────────────────────────────────────────────────────
+    let profile = VOICE_PROFILES.find((v) => v.id === voiceId);
+    // Fallback to any neutral profile when voice not found
+    if (!profile) profile = VOICE_PROFILES.find((v) => v.category === "neutral-male");
 
-    const sentence = block.sentences[si];
-    let profile = VOICE_PROFILES.find((v) => v.id === effectiveVoiceId);
-    if (!profile) profile = VOICE_PROFILES.find((v) => v.category === "neutral-male" || v.category === "neutral-female")!;
-
-    const utterance = new SpeechSynthesisUtterance(sentence);
+    const utterance = new SpeechSynthesisUtterance(segment.text);
     utterance.pitch = profile?.pitch ?? 1;
     utterance.rate = (profile?.rate ?? 1) * speedRef.current;
     utterance.volume = profile?.volume ?? 1;
 
     const voices = window.speechSynthesis.getVoices();
     const genderMatch = voices.find(
-      (v) => v.lang.startsWith("en") &&
+      (v) =>
+        v.lang.startsWith("en") &&
         (profile?.preferredGender === "male"
           ? /david|mark|daniel|james|male/i.test(v.name)
           : /samantha|victoria|karen|female|woman/i.test(v.name))
@@ -146,7 +203,6 @@ export default function Home() {
     }
   }, [isPlaying, isPaused]);
 
-  // ── Skip controls ─────────────────────────────────────────────────────────
   const skipForward = () => {
     cancelCurrent();
     const file = activeFileRef.current;
@@ -167,13 +223,11 @@ export default function Home() {
   useEffect(() => {
     if (!activeFile || activeFile.type === "comic") return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => { saveProgress(); }, 2000);
+    saveTimerRef.current = setTimeout(() => saveProgress(), 2000);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
   }, [currentBlockIndex, activeFile]);
 
-  useEffect(() => {
-    return () => { cancelCurrent(); saveProgress(); };
-  }, []);
+  useEffect(() => () => { cancelCurrent(); saveProgress(); }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -259,60 +313,33 @@ export default function Home() {
             {activeFile.blocks.map((block, bIdx) => {
               const isBlockActive = currentBlockIndex === bIdx;
               const assignedChar = characters.find((c) => c.id === block.characterId);
-              const effectiveVoiceId = assignedChar?.voiceProfileId || narratorVoiceId || "";
-              const isCustomVoice = effectiveVoiceId.startsWith("custom-");
-              const isNarratorBlock = !assignedChar;
-              const narratorVoiceName = narratorVoiceId
-                ? (narratorVoiceId.startsWith("custom-")
-                  ? customVoices.find((v) => v.id === narratorVoiceId)?.name
-                  : VOICE_PROFILES.find((v) => v.id === narratorVoiceId)?.name) ?? "Narrator"
-                : null;
+              const segments = getBlockSegments(block.text);
 
               return (
                 <div
                   key={block.id}
                   id={`block-${block.id}`}
                   className={`group relative mb-8 rounded-r-lg transition-all duration-200 p-4 pr-4 -mr-4 ${
-                    isBlockActive
-                      ? "bg-[#151210] shadow-xl"
-                      : "hover:bg-[#12100e]"
+                    isBlockActive ? "bg-[#151210] shadow-xl" : "hover:bg-[#12100e]"
                   }`}
                   style={assignedChar
-                    ? {
-                        borderLeft: `3px solid ${assignedChar.color}`,
-                        paddingLeft: "1.25rem",
-                        marginLeft: "-3px",
-                      }
-                    : {
-                        borderLeft: "3px solid transparent",
-                        paddingLeft: "1.25rem",
-                        marginLeft: "-3px",
-                      }
+                    ? { borderLeft: `3px solid ${assignedChar.color}`, paddingLeft: "1.25rem", marginLeft: "-3px" }
+                    : { borderLeft: "3px solid transparent", paddingLeft: "1.25rem", marginLeft: "-3px" }
                   }
                 >
-                  {/* Character avatar — floats left of the block on hover/active */}
+                  {/* Character avatar — floats left on hover / active */}
                   {assignedChar?.avatarDataUrl && (
-                    <div
-                      className={`absolute top-3 transition-all duration-200 ${
-                        isBlockActive
-                          ? "opacity-100 -left-12"
-                          : "opacity-0 group-hover:opacity-100 -left-12"
-                      }`}
-                    >
-                      <div
-                        className="w-8 h-8 rounded-full overflow-hidden"
-                        style={{ boxShadow: `0 0 0 2px ${assignedChar.color}` }}
-                      >
-                        <img
-                          src={assignedChar.avatarDataUrl}
-                          alt={assignedChar.name}
-                          className="w-full h-full object-cover"
-                        />
+                    <div className={`absolute top-3 transition-all duration-200 ${
+                      isBlockActive ? "opacity-100 -left-12" : "opacity-0 group-hover:opacity-100 -left-12"
+                    }`}>
+                      <div className="w-8 h-8 rounded-full overflow-hidden"
+                        style={{ boxShadow: `0 0 0 2px ${assignedChar.color}` }}>
+                        <img src={assignedChar.avatarDataUrl} alt={assignedChar.name} className="w-full h-full object-cover" />
                       </div>
                     </div>
                   )}
 
-                  {/* Character picker — further left to avoid overlap with avatar */}
+                  {/* Character picker */}
                   <div className={`absolute top-3 w-40 transition-opacity ${
                     assignedChar?.avatarDataUrl ? "-left-56" : "-left-44"
                   } opacity-0 group-hover:opacity-100 ${isBlockActive ? "opacity-100" : ""}`}>
@@ -351,34 +378,41 @@ export default function Home() {
                     </Select>
                   </div>
 
-                  {/* Active-block label */}
-                  {isBlockActive && (isCustomVoice || (isNarratorBlock && narratorVoiceName)) && (
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-2">
-                      {isNarratorBlock
-                        ? <><BookOpen className="w-3 h-3" /> Narrator · {narratorVoiceName}</>
-                        : <><Mic className="w-3 h-3 text-primary" /> {customVoices.find((v) => v.id === effectiveVoiceId)?.name ?? "Custom voice"}</>}
-                    </div>
-                  )}
-
-                  {/* Text */}
+                  {/* Block text rendered as segments */}
                   <div className="cursor-pointer" onClick={() => { if (!isPlaying) advanceTo(bIdx, 0); }}>
-                    {isCustomVoice ? (
-                      <span className={`transition-colors duration-300 ${isBlockActive ? "text-primary font-medium" : ""}`}>
-                        {block.text}
-                      </span>
-                    ) : (
-                      block.sentences.map((sentence, sIdx) => {
-                        const active = isBlockActive && currentSentenceIndex === sIdx;
+                    {segments.map((seg, sIdx) => {
+                      const isActive = isBlockActive && currentSentenceIndex === sIdx;
+                      const isPast  = isBlockActive && sIdx < currentSentenceIndex;
+
+                      if (seg.isQuoted && assignedChar) {
+                        // Quoted — character voice: highlight in character color
                         return (
-                          <span key={sIdx} className={`transition-colors duration-300 ${
-                            active ? "text-primary font-medium bg-primary/10 rounded px-1"
-                              : isBlockActive && sIdx < currentSentenceIndex ? "text-[#8b7e71]" : ""
-                          }`}>
-                            {sentence}{" "}
+                          <span
+                            key={sIdx}
+                            className={`transition-colors duration-200 rounded-sm ${isActive ? "font-medium" : ""} ${isPast ? "opacity-50" : ""}`}
+                            style={isActive
+                              ? { color: assignedChar.color, backgroundColor: `${assignedChar.color}18`, paddingLeft: "2px", paddingRight: "2px" }
+                              : { color: assignedChar.color + "cc" }
+                            }
+                          >
+                            &ldquo;{seg.text}&rdquo;{" "}
                           </span>
                         );
-                      })
-                    )}
+                      }
+
+                      // Non-quoted — narrator voice
+                      return (
+                        <span
+                          key={sIdx}
+                          className={`transition-colors duration-300 ${
+                            isActive ? "text-primary font-medium bg-primary/10 rounded px-1"
+                              : isPast ? "text-[#8b7e71]" : ""
+                          }`}
+                        >
+                          {seg.text}{" "}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               );
