@@ -16,8 +16,8 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row dark">
       <aside className="w-full md:w-64 border-r border-border bg-sidebar shrink-0 flex flex-col h-auto md:h-screen sticky top-0">
         <div className="p-6">
-          <h1 className="text-xl font-bold font-serif text-primary tracking-tight">Story Voice</h1>
-          <p className="text-xs text-muted-foreground mt-1">Cinematic Reader</p>
+          <h1 className="text-xl font-bold font-serif text-primary tracking-tight">Continuum</h1>
+          <p className="text-xs text-muted-foreground mt-1">Comic Reader</p>
         </div>
         <nav className="flex-1 px-4 space-y-1">
           {navItems.map((item) => {

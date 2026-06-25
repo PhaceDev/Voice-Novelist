@@ -35,6 +35,7 @@ export interface ReadingSession {
   progressPercent: number;
   blockAssignmentsByIndex: Record<number, string>;
   characterSnapshot: Character[];
+  narratorVoiceId: string;
   startedAt: string;
   lastReadAt: string;
 }
@@ -188,6 +189,7 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         progressPercent: total > 0 ? Math.round((currentBlockIndex / total) * 100) : 0,
         blockAssignmentsByIndex: byIndex,
         characterSnapshot: [...characters],
+        narratorVoiceId,
         startedAt: idx >= 0 ? prev[idx].startedAt : now,
         lastReadAt: now,
       };
@@ -198,6 +200,8 @@ export function StoryProvider({ children }: { children: ReactNode }) {
 
   const resumeSession = (session: ReadingSession): ActiveFile | null => {
     if (!session.storedText) return null;
+
+    // ── Parse the stored text back into blocks ──────────────────────────────
     const rawBlocks = session.storedText.split(/\n\s*\n/).filter((b) => b.trim().length > 0);
     const blocks: TextBlock[] = rawBlocks.map((blockText, idx) => {
       const sentences = blockText.match(/[^.!?]+[.!?]+/g) ?? [blockText];
@@ -208,12 +212,34 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         characterId: session.blockAssignmentsByIndex[idx],
       };
     });
-    const file: ActiveFile = { name: session.fileName, type: "text", text: session.storedText, blocks };
-    session.characterSnapshot.forEach((snap) => {
-      if (!characters.find((c) => c.id === snap.id)) setCharacters((prev) => [...prev, snap]);
+
+    // ── Restore this book's characters in a SINGLE setCharacters call ───────
+    // Characters from snapshot that don't exist in the global list are added back.
+    // Characters that DO exist keep the user's current version (they may have
+    // updated the avatar or voice since this session was saved).
+    setCharacters((prev) => {
+      const merged = [...prev];
+      for (const snap of session.characterSnapshot) {
+        if (!merged.find((c) => c.id === snap.id)) {
+          merged.push(snap);
+        }
+      }
+      return merged;
     });
+
+    // ── Restore narrator voice for this book ────────────────────────────────
+    if (session.narratorVoiceId !== undefined) {
+      setNarratorVoiceIdState(session.narratorVoiceId);
+      localStorage.setItem("story-narrator-voice", session.narratorVoiceId);
+    }
+
+    // ── Load the file and jump to saved position ────────────────────────────
+    const file: ActiveFile = { name: session.fileName, type: "text", text: session.storedText, blocks };
     setActiveFile(file);
-    setTimeout(() => { setCurrentBlockIndex(session.lastBlockIndex); setCurrentSentenceIndex(0); }, 50);
+    setTimeout(() => {
+      setCurrentBlockIndex(session.lastBlockIndex);
+      setCurrentSentenceIndex(0);
+    }, 50);
     return file;
   };
 
