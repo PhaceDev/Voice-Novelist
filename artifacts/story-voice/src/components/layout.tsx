@@ -40,6 +40,9 @@ export function Layout({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
+        <div className="hidden md:block px-4 pb-4">
+          <div id="sidebar-reader-panel" className="space-y-3" />
+        </div>
       </aside>
       <main className="flex-1 overflow-auto">
         {children}

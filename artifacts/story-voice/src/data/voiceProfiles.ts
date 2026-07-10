@@ -4,7 +4,8 @@ export type VoiceCategory =
   | "hero-male"
   | "hero-female"
   | "neutral-male"
-  | "neutral-female";
+  | "neutral-female"
+  | "elevenlabs";
 
 export interface VoiceProfile {
   id: string;
@@ -690,6 +691,61 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     description: "Playful, quick, and light-fingered. Never serious, always effective.",
     archetype: "Rogue",
   },
+  {
+    id: "expressive_female",
+    name: "ElevenLabs Expressive — Female",
+    category: "elevenlabs",
+    pitch: 1,
+    rate: 1,
+    volume: 1,
+    preferredGender: "female",
+    description: "High-energy emotional synthesis from ElevenLabs for powerful female narration.",
+    archetype: "ElevenLabs",
+  },
+  {
+    id: "expressive_male",
+    name: "ElevenLabs Expressive — Male",
+    category: "elevenlabs",
+    pitch: 1,
+    rate: 1,
+    volume: 1,
+    preferredGender: "male",
+    description: "High-energy emotional synthesis from ElevenLabs for powerful male narration.",
+    archetype: "ElevenLabs",
+  },
+  {
+    id: "narrator_neutral",
+    name: "ElevenLabs Narrator — Neutral",
+    category: "elevenlabs",
+    pitch: 1,
+    rate: 1,
+    volume: 1,
+    preferredGender: "female",
+    description: "Balanced ElevenLabs narration with invisible emotional presence and clarity.",
+    archetype: "ElevenLabs",
+  },
+  {
+    id: "dramatic_female",
+    name: "ElevenLabs Dramatic — Female",
+    category: "elevenlabs",
+    pitch: 1,
+    rate: 1,
+    volume: 1,
+    preferredGender: "female",
+    description: "Cinematic emotional delivery from ElevenLabs for dramatic female dialogue.",
+    archetype: "ElevenLabs",
+  },
+  {
+    id: "cinematic_male",
+    name: "ElevenLabs Cinematic — Male",
+    category: "elevenlabs",
+    pitch: 1,
+    rate: 1,
+    volume: 1,
+    preferredGender: "male",
+    description: "Rich cinematic ElevenLabs synthesis designed for male characters and narration.",
+    archetype: "ElevenLabs",
+  },
 ];
 
 export const CATEGORY_LABELS: Record<VoiceCategory, string> = {
@@ -699,6 +755,7 @@ export const CATEGORY_LABELS: Record<VoiceCategory, string> = {
   "hero-female": "Hero — Female",
   "neutral-male": "Neutral — Male",
   "neutral-female": "Neutral — Female",
+  "elevenlabs": "ElevenLabs",
 };
 
 export const CATEGORY_COLORS: Record<VoiceCategory, string> = {
@@ -708,4 +765,5 @@ export const CATEGORY_COLORS: Record<VoiceCategory, string> = {
   "hero-female": "violet",
   "neutral-male": "amber",
   "neutral-female": "emerald",
+  "elevenlabs": "orange",
 };

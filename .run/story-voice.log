@@ -1,0 +1,6 @@
+$ vite --config vite.config.ts --port 5173
+
+  VITE v7.3.3  ready in 840 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://10.0.11.183:5173/

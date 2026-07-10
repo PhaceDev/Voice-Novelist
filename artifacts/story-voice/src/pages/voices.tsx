@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { VOICE_PROFILES, CATEGORY_LABELS, VoiceCategory } from "@/data/voiceProfiles";
+import { getFishVoices, isBuiltInFishVoice, removeUserFishVoice, resolveElevenLabsVoiceId } from "@/data/elevenlabsVoices";
 import { useStory, CustomVoice } from "@/hooks/use-story-store";
 import { getVoiceObjectURL } from "@/lib/voice-storage";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -29,9 +30,95 @@ export default function Voices() {
   const { customVoices, deleteCustomVoice } = useStory();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [fishVoices, setFishVoices] = useState(() => getFishVoices());
   const audioRef = { current: null as HTMLAudioElement | null };
 
-  const playSample = (profile: { pitch: number; rate: number; volume: number; preferredGender: string }) => {
+  useEffect(() => {
+    const refresh = () => setFishVoices(getFishVoices());
+    window.addEventListener("fish-voices-updated", refresh);
+    return () => window.removeEventListener("fish-voices-updated", refresh);
+  }, []);
+
+  const playFishSample = async (voiceId: string) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+
+    const referenceId = resolveElevenLabsVoiceId(voiceId) ?? voiceId;
+
+    if (playingId === voiceId) {
+      setPlayingId(null);
+      return;
+    }
+
+    try {
+      const resp = await fetch("/api/tts/fish-audio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "I am the voice you have chosen. Prepare yourself.", reference_id: referenceId }),
+      });
+      if (!resp.ok) {
+        console.error("Fish Audio preview failed", await resp.text());
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      setPlayingId(voiceId);
+      audio.play().catch(() => {});
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        setPlayingId(null);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        setPlayingId(null);
+      };
+    } catch (err) {
+      console.error("Fish Audio preview error", err);
+    }
+  };
+
+  const playSample = async (profile: { id: string; category: VoiceCategory; pitch: number; rate: number; volume: number; preferredGender: string }) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+
+    if (profile.category === "elevenlabs") {
+      try {
+        const referenceId = resolveElevenLabsVoiceId(profile.id) ?? profile.id;
+        const resp = await fetch("/api/tts/fish-audio", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "I am the voice you have chosen. Prepare yourself.", reference_id: referenceId }),
+        });
+        if (!resp.ok) {
+          console.error("ElevenLabs preview failed", await resp.text());
+          return;
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        setPlayingId(profile.id);
+        audio.play().catch(() => {});
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          setPlayingId(null);
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          setPlayingId(null);
+        };
+      } catch (err) {
+        console.error("ElevenLabs preview error", err);
+      }
+      return;
+    }
+
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(
       "I am the voice you have chosen. Prepare yourself."
@@ -80,6 +167,7 @@ export default function Voices() {
   const categoryStyle = (category: string) => {
     if (category.includes("villain")) return { label: "text-destructive border-destructive/20", badge: "text-destructive border-destructive/30" };
     if (category.includes("hero")) return { label: "text-amber-500 border-amber-500/20", badge: "text-amber-500 border-amber-500/30" };
+    if (category === "elevenlabs") return { label: "text-orange-500 border-orange-500/20", badge: "text-orange-500 border-orange-500/30" };
     return { label: "text-emerald-500 border-emerald-500/20", badge: "text-emerald-500 border-emerald-500/30" };
   };
 
@@ -93,12 +181,78 @@ export default function Voices() {
           data-testid="btn-upload-voice"
         >
           <Upload className="w-4 h-4" />
-          Upload Voice
+          Add Voice URL
         </Button>
       </div>
       <p className="text-muted-foreground mb-8">
-        Browse the 60 built-in voice profiles or upload your own audio recordings.
+        Browse built-in profiles or add Fish voice URLs with your own names.
       </p>
+
+      {/* Custom Voices Section */}
+      {fishVoices.length > 0 && (
+        <div className="mb-12 space-y-4">
+          <h2 className="text-2xl font-serif font-semibold border-b pb-2 text-amber-500 border-amber-500/20">
+            Fish Audio Voices
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {fishVoices.map((voice) => {
+              const isPlaying = playingId === voice.id;
+              const canRemove = !isBuiltInFishVoice(voice.id);
+              return (
+                <Card
+                  key={voice.id}
+                  className="bg-card border-border overflow-hidden flex flex-col hover:border-primary/50 transition-colors"
+                  data-testid={`fish-voice-card-${voice.id}`}
+                >
+                  <CardHeader className="pb-3">
+                    <div className="flex justify-between items-start mb-2">
+                      <Badge variant="outline" className="text-xs uppercase tracking-wider text-amber-500 border-amber-500/30 bg-amber-500/5">
+                        Fish Audio
+                      </Badge>
+                      {canRemove && (
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          className="h-8 w-8 border-border hover:border-destructive hover:text-destructive"
+                          onClick={() => {
+                            removeUserFishVoice(voice.id);
+                            if (playingId === voice.id) {
+                              audioRef.current?.pause();
+                              audioRef.current = null;
+                              setPlayingId(null);
+                            }
+                            setFishVoices(getFishVoices());
+                          }}
+                          title="Remove added URL voice"
+                          data-testid={`btn-delete-fish-${voice.id}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
+                    <CardTitle className="font-serif text-xl">{voice.label}</CardTitle>
+                    <CardDescription className="text-xs text-muted-foreground mt-1">
+                      {voice.id}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex-1 flex flex-col justify-between">
+                    <Button
+                      variant="secondary"
+                      className="w-full mt-auto group bg-muted hover:bg-primary hover:text-primary-foreground"
+                      onClick={() => playFishSample(voice.id)}
+                      data-testid={`btn-preview-fish-${voice.id}`}
+                    >
+                      {isPlaying
+                        ? <><Pause className="w-4 h-4 mr-2" /> Stop</>
+                        : <><Play className="w-4 h-4 mr-2" /> Preview</>}
+                    </Button>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Custom Voices Section */}
       {customVoices.length > 0 && (

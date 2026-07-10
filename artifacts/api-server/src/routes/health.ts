@@ -8,4 +8,11 @@ router.get("/healthz", (_req, res) => {
   res.json(data);
 });
 
+router.get("/config", (_req, res) => {
+  res.json({
+    elevenlabsConfigured: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
+    fishConfigured: Boolean(process.env.FISH_API_KEY?.trim()),
+  });
+});
+
 export default router;
